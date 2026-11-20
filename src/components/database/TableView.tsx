@@ -25,7 +25,7 @@ import { useDatabase } from './DatabaseContext';
 import { PropertyPicker } from './PropertyPicker';
 import { PropertyConfigMenu } from './PropertyConfigMenu';
 
-const ROW_HEIGHTS: Record<string, number> = { short: 32, medium: 40, tall: 56 };
+const ROW_HEIGHTS: Record<string, number> = { short: 32, medium: 38, tall: 52 };
 
 export function TableView({
   view,
@@ -122,14 +122,14 @@ export function TableView({
   const getColWidth = (propId: string) => colWidths[propId] || 180;
 
   return (
-    <div className="flex flex-col h-full bg-white dark:bg-stone-900">
+    <div className="flex flex-col h-full bg-[#fbfbfa] dark:bg-stone-950">
       {/* Table */}
       <div className="flex-1 overflow-auto">
         <div className="min-w-full inline-block">
           {/* Header */}
-          <div ref={headerRef} className="flex sticky top-0 z-10 bg-stone-50 dark:bg-stone-800 border-b border-stone-200 dark:border-stone-700">
+          <div ref={headerRef} className="flex sticky top-0 z-10 bg-[#f5f6f7] dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800">
             {/* Row selector header */}
-            <div className="w-10 flex-shrink-0 flex items-center justify-center border-r border-stone-200 dark:border-stone-700" style={{ height: 36 }}>
+            <div className="w-9 flex-shrink-0 flex items-center justify-center border-r border-stone-200 dark:border-stone-800" style={{ height: 36 }}>
               <input
                 type="checkbox"
                 checked={selectedRows.size === orderedRecords.length && orderedRecords.length > 0}
@@ -153,7 +153,7 @@ export function TableView({
                 className="relative group flex-shrink-0 border-r border-stone-200 dark:border-stone-700"
                 style={{ width: getColWidth(prop.id), height: 36 }}
               >
-                <div className="flex items-center gap-1.5 px-3 h-full cursor-pointer hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors">
+                <div className="flex items-center gap-1.5 px-2.5 h-full cursor-pointer hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors">
                   <GripVertical className="w-3 h-3 text-stone-300 dark:text-stone-600 opacity-0 group-hover:opacity-100 cursor-grab" />
                   <span className="text-xs text-stone-400 dark:text-stone-500">
                     {PROPERTY_TYPES.find((p) => p.type === prop.type)?.icon}
@@ -180,7 +180,7 @@ export function TableView({
                     />
                   ) : (
                     <span
-                      className="text-xs font-semibold text-stone-600 dark:text-stone-300 uppercase tracking-wide truncate flex-1"
+                      className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wide truncate flex-1"
                       onClick={() => setSortMenuFor(sortMenuFor === prop.id ? null : prop.id)}
                     >
                       {prop.name}
@@ -290,12 +290,12 @@ export function TableView({
               orderedRecords.map((record) => (
                 <div
                   key={record.id}
-                  className={`flex border-b border-stone-100 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors group ${
+                  className={`flex border-b border-stone-100 dark:border-stone-800 hover:bg-white dark:hover:bg-stone-900 transition-colors group ${
                     selectedRows.has(record.id) ? 'bg-blue-50/50 dark:bg-blue-900/20' : ''
                   }`}
                   style={{ height: rowHeight }}
                 >
-                  <div className="w-10 flex-shrink-0 flex items-center justify-center border-r border-stone-100 dark:border-stone-800">
+                  <div className="w-9 flex-shrink-0 flex items-center justify-center border-r border-stone-100 dark:border-stone-800">
                     <input
                       type="checkbox"
                       checked={selectedRows.has(record.id)}

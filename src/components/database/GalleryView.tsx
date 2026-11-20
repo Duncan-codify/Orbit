@@ -10,12 +10,12 @@ export function GalleryView({ view, onOpenRecord }: { view: DatabaseView; onOpen
   const orderedRecords = [...data.records].sort((a, b) => a.position - b.position);
 
   const cardSize = view.card_size;
-  const cardWidth = cardSize === 'small' ? 'w-56' : cardSize === 'large' ? 'w-80' : 'w-64';
+  const cardWidth = 'w-full';
   const cardHeight = cardSize === 'small' ? 'h-40' : cardSize === 'large' ? 'h-64' : 'h-52';
 
   return (
-    <div className="flex flex-col h-full bg-stone-50 dark:bg-stone-900 overflow-y-auto p-4">
-      <div className={`grid gap-4 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5`}>
+    <div className="flex flex-col h-full bg-[#fbfbfa] dark:bg-stone-950 overflow-y-auto p-4 sm:p-5">
+      <div className="mx-auto grid w-full max-w-[1320px] grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {orderedRecords.map((rec) => {
           const title = data.values.find((v) => v.record_id === rec.id && v.property_id === primaryProp?.id)?.value;
           const coverProp = data.properties.find((p) => p.type === 'images');
@@ -26,9 +26,9 @@ export function GalleryView({ view, onOpenRecord }: { view: DatabaseView; onOpen
             <div
               key={rec.id}
               onClick={() => onOpenRecord(rec.id)}
-              className={`${cardWidth} bg-white dark:bg-stone-800 rounded-2xl border border-stone-200 dark:border-stone-700 overflow-hidden shadow-sm hover:shadow-lg hover:border-stone-300 dark:hover:border-stone-600 transition-all cursor-pointer group`}
+              className={`${cardWidth} bg-white dark:bg-stone-900 rounded-xl border border-stone-200/90 dark:border-stone-800 overflow-hidden shadow-[0_1px_2px_rgba(28,25,23,0.04)] hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(28,25,23,0.08)] hover:border-stone-300 dark:hover:border-stone-700 transition-all cursor-pointer group`}
             >
-              <div className={`${cardHeight} bg-gradient-to-br from-stone-100 to-stone-200 dark:from-stone-800 dark:to-stone-700 relative overflow-hidden`}>
+              <div className={`${cardHeight} bg-gradient-to-br from-stone-100 to-stone-200 dark:from-stone-800 dark:to-stone-700 relative overflow-hidden`}
                 {coverUrl ? (
                   <img src={coverUrl} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                 ) : (
@@ -37,7 +37,7 @@ export function GalleryView({ view, onOpenRecord }: { view: DatabaseView; onOpen
                   </div>
                 )}
               </div>
-              <div className="p-3">
+              <div className="p-3.5">
                 <div className="text-sm font-medium text-stone-800 dark:text-stone-100 truncate">
                   {title ? String(title) : 'Untitled'}
                 </div>
