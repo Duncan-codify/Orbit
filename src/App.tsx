@@ -1,1128 +1,807 @@
-import { useState, createContext, useContext, ReactNode, useRef, useEffect, useCallback } from 'react';
+import { useState, createContext, useContext, ReactNode } from 'react';
 import {
+  ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Plus,
-  GripVertical,
-  Type,
-  Heading1,
-  Heading2,
-  Heading3,
-  List,
-  ListOrdered,
-  CheckSquare,
-  Quote,
-  Code,
-  Minus,
-  Image,
   Database,
   FileText,
-  X,
-  Loader2,
-  Smile,
-  ImagePlus,
+  MoreHorizontal,
+  Search,
+  Settings,
+  Trash2,
 } from 'lucide-react';
-import { supabase, type Block, type Workspace } from './lib/supabase';
-import { DatabaseBlock } from './components/database/DatabaseBlock';
-import { Sidebar as NewSidebar } from './components/sidebar/Sidebar';
-import { Dashboard } from './components/Dashboard';
 
-// ==================== TYPES ====================
+// Types
+type ColumnType = 'text' | 'number' | 'select' | 'date' | 'checkbox';
 
-type BlockType =
-  | 'paragraph'
-  | 'heading1'
-  | 'heading2'
-  | 'heading3'
-  | 'bulletList'
-  | 'numberedList'
-  | 'todo'
-  | 'quote'
-  | 'code'
-  | 'divider'
-  | 'image'
-  | 'page'
-  | 'database';
-
-interface DatabaseBlock extends Block {
-  properties: {
-    database_id?: string;
-    columns?: DatabaseColumn[];
-    rows?: DatabaseRow[];
-  };
-}
-
-interface DatabaseColumn {
+interface Column {
   id: string;
   name: string;
-  type: 'text' | 'number' | 'select' | 'checkbox' | 'date' | 'url';
-  options?: SelectOption[];
+  type: ColumnType;
 }
 
-interface DatabaseRow {
+interface Row {
   id: string;
-  cells: Record<string, string | number | boolean | null>;
+  [columnId: string]: string | number | boolean | undefined;
 }
 
-interface SelectOption {
+interface DatabasePage {
   id: string;
-  label: string;
-  color: string;
+  title: string;
+  description: string;
+  icon: string;
+  columns: Column[];
+  rows: Row[];
 }
 
-// ==================== BLOCK CONFIG ====================
+interface Workspace {
+  id: string;
+  name: string;
+  icon: string;
+  pages: DatabasePage[];
+}
 
-const BLOCK_CONFIG: Record<BlockType, { icon: React.ReactNode; label: string }> = {
-  paragraph: { icon: <Type className="w-4 h-4" />, label: 'Text' },
-  heading1: { icon: <Heading1 className="w-4 h-4" />, label: 'Heading 1' },
-  heading2: { icon: <Heading2 className="w-4 h-4" />, label: 'Heading 2' },
-  heading3: { icon: <Heading3 className="w-4 h-4" />, label: 'Heading 3' },
-  bulletList: { icon: <List className="w-4 h-4" />, label: 'Bullet List' },
-  numberedList: { icon: <ListOrdered className="w-4 h-4" />, label: 'Numbered List' },
-  todo: { icon: <CheckSquare className="w-4 h-4" />, label: 'To-do' },
-  quote: { icon: <Quote className="w-4 h-4" />, label: 'Quote' },
-  code: { icon: <Code className="w-4 h-4" />, label: 'Code' },
-  divider: { icon: <Minus className="w-4 h-4" />, label: 'Divider' },
-  image: { icon: <Image className="w-4 h-4" />, label: 'Image' },
-  database: { icon: <Database className="w-4 h-4" />, label: 'Database' },
-  page: { icon: <FileText className="w-4 h-4" />, label: 'Page' },
-};
-
-// ==================== CONTEXT ====================
-
-interface AppContextType {
+interface WorkspaceState {
   workspaces: Workspace[];
-  blocks: Record<string, Block>;
   activeWorkspaceId: string;
   activePageId: string | null;
-  loading: boolean;
-  setActiveWorkspace: (id: string) => void;
-  setActivePage: (id: string | null) => void;
-  createPage: (parentId: string | null, workspaceId?: string) => Promise<string>;
-  updateBlock: (id: string, updates: Partial<Block>) => Promise<void>;
-  deleteBlock: (id: string) => Promise<void>;
-  createBlock: (pageId: string, type: BlockType, afterBlockId?: string) => Promise<string>;
-  getPagePath: (pageId: string) => Block[];
-  getChildPages: (pageId: string) => Block[];
-  refetch: () => Promise<void>;
 }
 
-const AppContext = createContext<AppContextType | null>(null);
+interface WorkspaceContextType {
+  state: WorkspaceState;
+  setActiveWorkspace: (id: string) => void;
+  setActivePage: (id: string | null) => void;
+  addWorkspace: (name: string) => void;
+  addPage: (workspaceId: string) => void;
+  updatePage: (pageId: string, updates: Partial<DatabasePage>) => void;
+  deletePage: (pageId: string) => void;
+  addColumn: (pageId: string, name: string, type: ColumnType) => void;
+  addRow: (pageId: string) => void;
+  updateCell: (pageId: string, rowId: string, columnId: string, value: string | number | boolean) => void;
+  deleteRow: (pageId: string, rowId: string) => void;
+  deleteColumn: (pageId: string, columnId: string) => void;
+}
 
-const useApp = () => {
-  const context = useContext(AppContext);
-  if (!context) throw new Error('useApp must be used within AppProvider');
+// Initial dummy data
+const initialWorkspaces: Workspace[] = [
+  {
+    id: 'ws-1',
+    name: 'Personal',
+    icon: '🏠',
+    pages: [
+      {
+        id: 'page-1',
+        title: 'Project Tasks',
+        description: 'Track all my personal projects and their progress',
+        icon: '📋',
+        columns: [
+          { id: 'col-1', name: 'Task', type: 'text' },
+          { id: 'col-2', name: 'Status', type: 'select' },
+          { id: 'col-3', name: 'Priority', type: 'select' },
+          { id: 'col-4', name: 'Due Date', type: 'date' },
+        ],
+        rows: [
+          { id: 'row-1', 'col-1': 'Design homepage', 'col-2': 'In Progress', 'col-3': 'High', 'col-4': '2024-02-15' },
+          { id: 'row-2', 'col-1': 'Write documentation', 'col-2': 'Todo', 'col-3': 'Medium', 'col-4': '2024-02-20' },
+          { id: 'row-3', 'col-1': 'Setup CI/CD', 'col-2': 'Done', 'col-3': 'High', 'col-4': '2024-02-10' },
+        ],
+      },
+      {
+        id: 'page-2',
+        title: 'Reading List',
+        description: 'Books and articles to read',
+        icon: '📚',
+        columns: [
+          { id: 'col-5', name: 'Title', type: 'text' },
+          { id: 'col-6', name: 'Author', type: 'text' },
+          { id: 'col-7', name: 'Type', type: 'select' },
+          { id: 'col-8', name: 'Progress', type: 'number' },
+        ],
+        rows: [
+          { id: 'row-4', 'col-5': 'The Pragmatic Programmer', 'col-6': 'Andrew Hunt', 'col-7': 'Book', 'col-8': 75 },
+          { id: 'row-5', 'col-5': 'Clean Code', 'col-6': 'Robert Martin', 'col-7': 'Book', 'col-8': 30 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'ws-2',
+    name: 'Engineering Team',
+    icon: '⚙️',
+    pages: [
+      {
+        id: 'page-3',
+        title: 'Sprint Backlog',
+        description: 'Current sprint tasks and assignments',
+        icon: '🚀',
+        columns: [
+          { id: 'col-9', name: 'Story', type: 'text' },
+          { id: 'col-10', name: 'Assignee', type: 'text' },
+          { id: 'col-11', name: 'Points', type: 'number' },
+          { id: 'col-12', name: 'Sprint', type: 'select' },
+        ],
+        rows: [
+          { id: 'row-6', 'col-9': 'User authentication flow', 'col-10': 'Alex', 'col-11': 8, 'col-12': 'Sprint 23' },
+          { id: 'row-7', 'col-9': 'API rate limiting', 'col-10': 'Jordan', 'col-11': 5, 'col-12': 'Sprint 23' },
+          { id: 'row-8', 'col-9': 'Database optimization', 'col-10': 'Sam', 'col-11': 13, 'col-12': 'Sprint 24' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'ws-3',
+    name: 'Marketing',
+    icon: '📢',
+    pages: [
+      {
+        id: 'page-4',
+        title: 'Campaign Tracker',
+        description: 'Marketing campaigns and their metrics',
+        icon: '📊',
+        columns: [
+          { id: 'col-13', name: 'Campaign', type: 'text' },
+          { id: 'col-14', name: 'Channel', type: 'select' },
+          { id: 'col-15', name: 'Budget', type: 'number' },
+          { id: 'col-16', name: 'Status', type: 'select' },
+        ],
+        rows: [
+          { id: 'row-9', 'col-13': 'Product Launch Q1', 'col-14': 'Social Media', 'col-15': 5000, 'col-16': 'Active' },
+          { id: 'row-10', 'col-13': 'Brand Awareness', 'col-14': 'Email', 'col-15': 2000, 'col-16': 'Planning' },
+        ],
+      },
+    ],
+  },
+];
+
+// Context
+const WorkspaceContext = createContext<WorkspaceContextType | null>(null);
+
+const useWorkspace = () => {
+  const context = useContext(WorkspaceContext);
+  if (!context) throw new Error('useWorkspace must be used within WorkspaceProvider');
   return context;
 };
 
-// ==================== PROVIDER ====================
+// Helper to generate unique IDs
+const generateId = () => `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
-function AppProvider({ children }: { children: ReactNode }) {
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [blocks, setBlocks] = useState<Record<string, Block>>({});
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
-  const [activePageId, setActivePageId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    try {
-      // Fetch workspaces
-      const { data: workspacesData } = await supabase
-        .from('workspaces')
-        .select('*')
-        .order('created_at');
-
-      if (workspacesData && workspacesData.length > 0) {
-        setWorkspaces(workspacesData);
-
-        // Fetch all blocks
-        const { data: blocksData } = await supabase
-          .from('blocks')
-          .select('*');
-
-        if (blocksData) {
-          const blocksMap: Record<string, Block> = {};
-          blocksData.forEach((block) => {
-            blocksMap[block.id] = block;
-          });
-          setBlocks(blocksMap);
-
-          // Set active workspace and page
-          const wsId = workspacesData[0].id;
-          setActiveWorkspaceId(activeWorkspaceId || wsId);
-
-          // Keep activePageId null on initial load so the Dashboard shows first.
-          // User navigates to pages from the sidebar.
-        }
-      }
-    } catch (error) {
-      console.error('Failed to fetch data:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeWorkspaceId, activePageId]);
-
-  useEffect(() => {
-    fetchData();
-  }, []);
+// Provider Component
+function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<WorkspaceState>({
+    workspaces: initialWorkspaces,
+    activeWorkspaceId: 'ws-1',
+    activePageId: 'page-1',
+  });
 
   const setActiveWorkspace = (id: string) => {
-    setActiveWorkspaceId(id);
-    setActivePageId(null);
+    const workspace = state.workspaces.find((ws) => ws.id === id);
+    setState((prev) => ({
+      ...prev,
+      activeWorkspaceId: id,
+      activePageId: workspace?.pages[0]?.id || null,
+    }));
   };
 
   const setActivePage = (id: string | null) => {
-    setActivePageId(id);
+    setState((prev) => ({ ...prev, activePageId: id }));
   };
 
-  const createPage = async (parentId: string | null, workspaceId?: string): Promise<string> => {
-    const wsId = workspaceId || activeWorkspaceId;
-    const id = crypto.randomUUID();
-
-    const newBlock: Partial<Block> = {
-      id,
-      workspace_id: wsId,
-      parent_id: parentId,
-      type: 'page',
-      content: 'Untitled',
-      properties: { icon: '📄' },
-      children: [],
+  const addWorkspace = (name: string) => {
+    const newWorkspace: Workspace = {
+      id: generateId(),
+      name,
+      icon: '📁',
+      pages: [],
     };
-
-    const { error } = await supabase.from('blocks').insert(newBlock);
-
-    if (error) {
-      console.error('Failed to create page:', error);
-      throw error;
-    }
-
-    // If has parent, add to parent's children
-    if (parentId) {
-      const parent = blocks[parentId];
-      if (parent) {
-        await supabase
-          .from('blocks')
-          .update({ children: [...(parent.children || []), id] })
-          .eq('id', parentId);
-      }
-    }
-
-    await fetchData();
-    setActivePageId(id);
-    return id;
-  };
-
-  const updateBlock = async (id: string, updates: Partial<Block>) => {
-    // Optimistic update
-    setBlocks((prev) => ({
+    setState((prev) => ({
       ...prev,
-      [id]: { ...prev[id], ...updates } as Block,
+      workspaces: [...prev.workspaces, newWorkspace],
+      activeWorkspaceId: newWorkspace.id,
+      activePageId: null,
     }));
-
-    const { error } = await supabase
-      .from('blocks')
-      .update(updates)
-      .eq('id', id);
-
-    if (error) {
-      console.error('Failed to update block:', error);
-      await fetchData(); // Revert on error
-    }
   };
 
-  const deleteBlock = async (id: string) => {
-    const block = blocks[id];
-    if (!block) return;
-
-    // Remove from parent's children array
-    if (block.parent_id && blocks[block.parent_id]) {
-      const parent = blocks[block.parent_id];
-      const newChildren = (parent.children || []).filter((cid) => cid !== id);
-      await supabase
-        .from('blocks')
-        .update({ children: newChildren })
-        .eq('id', block.parent_id);
-    }
-
-    // Delete block
-    await supabase.from('blocks').delete().eq('id', id);
-    await fetchData();
-  };
-
-  const createBlock = async (pageId: string, type: BlockType, afterBlockId?: string): Promise<string> => {
-    const id = crypto.randomUUID();
-    const page = blocks[pageId];
-
-    let newChildren = [...(page?.children || [])];
-    if (afterBlockId) {
-      const index = newChildren.indexOf(afterBlockId);
-      newChildren.splice(index + 1, 0, id);
-    } else {
-      newChildren.push(id);
-    }
-
-    const newBlock: Partial<Block> = {
-      id,
-      workspace_id: page?.workspace_id || activeWorkspaceId,
-      parent_id: pageId,
-      type,
-      content: '',
-      properties: type === 'todo' ? { checked: false } : {},
-      children: [],
+  const addPage = (workspaceId: string) => {
+    const newPage: DatabasePage = {
+      id: generateId(),
+      title: 'Untitled',
+      description: '',
+      icon: '📄',
+      columns: [{ id: generateId(), name: 'Name', type: 'text' }],
+      rows: [],
     };
-
-    // Insert new block
-    await supabase.from('blocks').insert(newBlock);
-
-    // Update parent's children
-    await supabase
-      .from('blocks')
-      .update({ children: newChildren })
-      .eq('id', pageId);
-
-    await fetchData();
-    return id;
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((ws) =>
+        ws.id === workspaceId ? { ...ws, pages: [...ws.pages, newPage] } : ws
+      ),
+      activePageId: newPage.id,
+    }));
   };
 
-  const getPagePath = (pageId: string): Block[] => {
-    const path: Block[] = [];
-    let currentId: string | null = pageId;
-
-    while (currentId) {
-      const block: Block | undefined = blocks[currentId];
-      if (!block) break;
-      path.unshift(block);
-      currentId = block.parent_id;
-    }
-
-    return path;
+  const updatePage = (pageId: string, updates: Partial<DatabasePage>) => {
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((ws) => ({
+        ...ws,
+        pages: ws.pages.map((p) => (p.id === pageId ? { ...p, ...updates } : p)),
+      })),
+    }));
   };
 
-  const getChildPages = (pageId: string): Block[] => {
-    const page = blocks[pageId];
-    if (!page?.children) return [];
+  const deletePage = (pageId: string) => {
+    setState((prev) => {
+      const updatedWorkspaces = prev.workspaces.map((ws) => ({
+        ...ws,
+        pages: ws.pages.filter((p) => p.id !== pageId),
+      }));
+      const currentWs = updatedWorkspaces.find((ws) => ws.id === prev.activeWorkspaceId);
+      return {
+        ...prev,
+        workspaces: updatedWorkspaces,
+        activePageId: currentWs?.pages[0]?.id || null,
+      };
+    });
+  };
 
-    return page.children
-      .map((id) => blocks[id])
-      .filter((block): block is Block => block?.type === 'page');
+  const addColumn = (pageId: string, name: string, type: ColumnType) => {
+    const colId = generateId();
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((ws) => ({
+        ...ws,
+        pages: ws.pages.map((p) =>
+          p.id === pageId ? { ...p, columns: [...p.columns, { id: colId, name, type }] } : p
+        ),
+      })),
+    }));
+  };
+
+  const addRow = (pageId: string) => {
+    const rowId = generateId();
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((ws) => ({
+        ...ws,
+        pages: ws.pages.map((p) =>
+          p.id === pageId ? { ...p, rows: [...p.rows, { id: rowId }] } : p
+        ),
+      })),
+    }));
+  };
+
+  const updateCell = (pageId: string, rowId: string, columnId: string, value: string | number | boolean) => {
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((ws) => ({
+        ...ws,
+        pages: ws.pages.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                rows: p.rows.map((r) => (r.id === rowId ? { ...r, [columnId]: value } : r)),
+              }
+            : p
+        ),
+      })),
+    }));
+  };
+
+  const deleteRow = (pageId: string, rowId: string) => {
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((ws) => ({
+        ...ws,
+        pages: ws.pages.map((p) =>
+          p.id === pageId ? { ...p, rows: p.rows.filter((r) => r.id !== rowId) } : p
+        ),
+      })),
+    }));
+  };
+
+  const deleteColumn = (pageId: string, columnId: string) => {
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((ws) => ({
+        ...ws,
+        pages: ws.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const { [columnId]: _, ...restRows } = p.rows.reduce(
+            (acc, row) => {
+              const { [columnId]: __, ...rest } = row;
+              acc[columnId] = _;
+              acc.restRows = acc.restRows || [];
+              return acc;
+            },
+            {} as Record<string, unknown>
+          );
+          return {
+            ...p,
+            columns: p.columns.filter((c) => c.id !== columnId),
+            rows: p.rows.map((row) => {
+              const { [columnId]: __, ...rest } = row;
+              return rest as Row;
+            }),
+          };
+        }),
+      })),
+    }));
   };
 
   return (
-    <AppContext.Provider
+    <WorkspaceContext.Provider
       value={{
-        workspaces,
-        blocks,
-        activeWorkspaceId,
-        activePageId,
-        loading,
+        state,
         setActiveWorkspace,
         setActivePage,
-        createPage,
-        updateBlock,
-        deleteBlock,
-        createBlock,
-        getPagePath,
-        getChildPages,
-        refetch: fetchData,
+        addWorkspace,
+        addPage,
+        updatePage,
+        deletePage,
+        addColumn,
+        addRow,
+        updateCell,
+        deleteRow,
+        deleteColumn,
       }}
     >
       {children}
-    </AppContext.Provider>
+    </WorkspaceContext.Provider>
   );
 }
 
-// ==================== SLASH MENU ====================
+// Sidebar Component
+function Sidebar() {
+  const { state, setActiveWorkspace, setActivePage, addWorkspace, addPage, deletePage } = useWorkspace();
+  const [collapsed, setCollapsed] = useState(false);
+  const [workspaceDropdownOpen, setWorkspaceDropdownOpen] = useState(false);
+  const [showNewWorkspaceInput, setShowNewWorkspaceInput] = useState(false);
+  const [newWorkspaceName, setNewWorkspaceName] = useState('');
+  const [hoveredPage, setHoveredPage] = useState<string | null>(null);
 
-function SlashMenu({
-  position,
-  onSelect,
-  onClose,
-}: {
-  position: { top: number; left: number };
-  onSelect: (type: BlockType) => void;
-  onClose: () => void;
-}) {
-  const [search, setSearch] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const activeWorkspace = state.workspaces.find((ws) => ws.id === state.activeWorkspaceId);
 
-  const blockTypes = Object.entries(BLOCK_CONFIG).filter(([type]) => type !== 'page');
-  const filteredTypes = blockTypes.filter(([, config]) =>
-    config.label.toLowerCase().includes(search.toLowerCase())
-  );
+  const handleCreateWorkspace = () => {
+    if (newWorkspaceName.trim()) {
+      addWorkspace(newWorkspaceName.trim());
+      setNewWorkspaceName('');
+      setShowNewWorkspaceInput(false);
+    }
+  };
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSelectedIndex((i) => Math.min(i + 1, filteredTypes.length - 1));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSelectedIndex((i) => Math.max(i - 1, 0));
-      } else if (e.key === 'Enter' && filteredTypes[selectedIndex]) {
-        e.preventDefault();
-        onSelect(filteredTypes[selectedIndex][0] as BlockType);
-      } else if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [filteredTypes, selectedIndex, onSelect, onClose]);
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [onClose]);
+  if (collapsed) {
+    return (
+      <div className="w-14 bg-stone-50 border-r border-stone-200 h-screen flex flex-col items-center py-4 transition-all duration-300">
+        <button
+          onClick={() => setCollapsed(false)}
+          className="p-2 hover:bg-stone-200 rounded-lg transition-colors"
+        >
+          <ChevronRight className="w-5 h-5 text-stone-600" />
+        </button>
+        <div className="mt-4 space-y-2">
+          {state.workspaces.map((ws) => (
+            <button
+              key={ws.id}
+              onClick={() => setActiveWorkspace(ws.id)}
+              className={`w-10 h-10 rounded-lg flex items-center justify-center text-lg transition-all ${
+                ws.id === state.activeWorkspaceId
+                  ? 'bg-stone-900 text-white shadow-md'
+                  : 'bg-stone-100 hover:bg-stone-200 text-stone-600'
+              }`}
+            >
+              {ws.icon}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div
-      ref={menuRef}
-      className="fixed bg-white dark:bg-stone-800 rounded-lg shadow-xl border border-stone-200 dark:border-stone-700 py-2 w-72 z-50"
-      style={{ top: position.top, left: position.left }}
-    >
-      <div className="px-3 py-1.5 text-xs font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider">
-        Basic Blocks
-      </div>
-      <input
-        type="text"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Filter..."
-        className="mx-3 mb-2 w-[calc(100%-24px)] px-2 py-1.5 text-sm bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-        autoFocus
-      />
-      <div className="max-h-64 overflow-y-auto">
-        {filteredTypes.map(([type, config], index) => (
+    <div className="w-64 bg-stone-50 border-r border-stone-200 h-screen flex flex-col transition-all duration-300">
+      {/* Workspace Switcher */}
+      <div className="p-3 border-b border-stone-200">
+        <div className="relative">
           <button
-            key={type}
-            onClick={() => onSelect(type as BlockType)}
-            className={`w-full flex items-center gap-3 px-3 py-2 text-sm transition-colors ${
-              index === selectedIndex ? 'bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300' : 'text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-700'
-            }`}
+            onClick={() => setWorkspaceDropdownOpen(!workspaceDropdownOpen)}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-stone-200 transition-colors"
           >
-            <span className="text-stone-400 dark:text-stone-500">{config.icon}</span>
-            <span>{config.label}</span>
+            <span className="text-xl">{activeWorkspace?.icon}</span>
+            <span className="flex-1 text-left font-medium text-stone-800 truncate">
+              {activeWorkspace?.name}
+            </span>
+            {workspaceDropdownOpen ? (
+              <ChevronUp className="w-4 h-4 text-stone-500" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-stone-500" />
+            )}
           </button>
-        ))}
+
+          {workspaceDropdownOpen && (
+            <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-lg shadow-lg border border-stone-200 z-50 overflow-hidden">
+              {state.workspaces.map((ws) => (
+                <button
+                  key={ws.id}
+                  onClick={() => {
+                    setActiveWorkspace(ws.id);
+                    setWorkspaceDropdownOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-3 py-2 hover:bg-stone-100 transition-colors ${
+                    ws.id === state.activeWorkspaceId ? 'bg-stone-100' : ''
+                  }`}
+                >
+                  <span className="text-lg">{ws.icon}</span>
+                  <span className="text-stone-800">{ws.name}</span>
+                </button>
+              ))}
+              <div className="border-t border-stone-200">
+                {showNewWorkspaceInput ? (
+                  <div className="p-2">
+                    <input
+                      type="text"
+                      value={newWorkspaceName}
+                      onChange={(e) => setNewWorkspaceName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleCreateWorkspace();
+                        if (e.key === 'Escape') setShowNewWorkspaceInput(false);
+                      }}
+                      placeholder="Workspace name..."
+                      autoFocus
+                      className="w-full px-2 py-1 text-sm border border-stone-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setShowNewWorkspaceInput(true)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-blue-600 hover:bg-stone-100 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span className="text-sm font-medium">Create Workspace</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Collapse Button */}
+      <button
+        onClick={() => setCollapsed(true)}
+        className="absolute top-3 right-3 p-1 hover:bg-stone-200 rounded transition-colors"
+      >
+        <ChevronLeft className="w-4 h-4 text-stone-500" />
+      </button>
+
+      {/* Search */}
+      <div className="p-3">
+        <div className="flex items-center gap-2 px-3 py-2 bg-stone-100 rounded-lg text-stone-400">
+          <Search className="w-4 h-4" />
+          <span className="text-sm">Search</span>
+        </div>
+      </div>
+
+      {/* Pages List */}
+      <div className="flex-1 overflow-y-auto px-3">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider">Pages</span>
+        </div>
+        <div className="space-y-0.5">
+          {activeWorkspace?.pages.map((page) => (
+            <div
+              key={page.id}
+              onMouseEnter={() => setHoveredPage(page.id)}
+              onMouseLeave={() => setHoveredPage(null)}
+              onClick={() => setActivePage(page.id)}
+              className={`group flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition-all ${
+                page.id === state.activePageId
+                  ? 'bg-stone-200 text-stone-900'
+                  : 'hover:bg-stone-100 text-stone-700'
+              }`}
+            >
+              <span className="text-base">{page.icon}</span>
+              <span className="flex-1 text-sm truncate">{page.title || 'Untitled'}</span>
+              {hoveredPage === page.id && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deletePage(page.id);
+                  }}
+                  className="p-1 hover:bg-stone-300 rounded transition-colors"
+                >
+                  <Trash2 className="w-3 h-3 text-stone-500" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Add Page Button */}
+      <div className="p-3 border-t border-stone-200">
+        <button
+          onClick={() => addPage(state.activeWorkspaceId)}
+          className="w-full flex items-center gap-2 px-3 py-2 text-stone-600 hover:bg-stone-200 rounded-lg transition-colors"
+        >
+          <Plus className="w-4 h-4" />
+          <span className="text-sm">Add a page</span>
+        </button>
       </div>
     </div>
   );
 }
 
-// ==================== BLOCK EDITOR ====================
+// Database Table Component
+function DatabaseTable({ page }: { page: DatabasePage }) {
+  const { addColumn, addRow, updateCell, deleteRow, deleteColumn } = useWorkspace();
+  const [showColumnPicker, setShowColumnPicker] = useState(false);
+  const [newColumnName, setNewColumnName] = useState('');
+  const [newColumnType, setNewColumnType] = useState<ColumnType>('text');
 
-function BlockEditor({ pageId }: { pageId: string }) {
-  const { blocks, createBlock, updateBlock } = useApp();
-  const [slashMenuState, setSlashMenuState] = useState<{
-    show: boolean;
-    position: { top: number; left: number };
-    blockId: string;
-  } | null>(null);
-  const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
-  const [iconPickerOpen, setIconPickerOpen] = useState(false);
-  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
-  const [descEditing, setDescEditing] = useState(false);
-  const [descValue, setDescValue] = useState<string | null>(null);
-  const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
-  const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
-  const [dragPosition, setDragPosition] = useState<'before' | 'after' | null>(null);
-
-  const page = blocks[pageId];
-  if (!page) return null;
-
-  const childBlocks = (page.children || [])
-    .map((id) => blocks[id])
-    .filter(Boolean);
-
-  const handleAddBlock = async () => {
-    await createBlock(pageId, 'paragraph');
-  };
-
-  const handleDragStart = (e: React.DragEvent, blockId: string) => {
-    setDraggedBlockId(blockId);
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', blockId);
-  };
-
-  const handleDragEnd = () => {
-    setDraggedBlockId(null);
-    setDragOverBlockId(null);
-    setDragPosition(null);
-  };
-
-  const handleDragOver = (e: React.DragEvent, blockId: string) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    if (!draggedBlockId || draggedBlockId === blockId) return;
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const midpoint = rect.top + rect.height / 2;
-    setDragOverBlockId(blockId);
-    setDragPosition(e.clientY < midpoint ? 'before' : 'after');
-  };
-
-  const handleDrop = async (e: React.DragEvent, targetBlockId: string) => {
-    e.preventDefault();
-    if (!draggedBlockId || draggedBlockId === targetBlockId) {
-      handleDragEnd();
-      return;
+  const handleAddColumn = () => {
+    if (newColumnName.trim()) {
+      addColumn(page.id, newColumnName.trim(), newColumnType);
+      setNewColumnName('');
+      setShowColumnPicker(false);
     }
-    const children = [...(page.children || [])];
-    const fromIdx = children.indexOf(draggedBlockId);
-    const toIdx = children.indexOf(targetBlockId);
-    if (fromIdx === -1 || toIdx === -1) {
-      handleDragEnd();
-      return;
-    }
-    children.splice(fromIdx, 1);
-    const insertIdx = dragPosition === 'before' ? children.indexOf(targetBlockId) : children.indexOf(targetBlockId) + 1;
-    children.splice(insertIdx, 0, draggedBlockId);
-    await updateBlock(pageId, { children });
-    handleDragEnd();
   };
-
-  const handleSlashSelect = async (type: BlockType) => {
-    if (!slashMenuState) return;
-    await updateBlock(slashMenuState.blockId, { type, content: '' });
-    setSlashMenuState(null);
-  };
-
-  const props = page.properties || {};
-  const icon = props.icon as string | undefined;
-  const cover = props.cover as string | undefined;
-  const description = props.description as string | undefined;
-
-  const ICON_OPTIONS = ['📄','📊','🗂️','📋','📈','💡','🎯','✅','🔔','📦','🏷️','🧩','⚙️','🚀','🔥','⭐','💎','🎨','📝','🗓️'];
-  const COVER_GRADIENTS = [
-    'linear-gradient(135deg, #fef3c7 0%, #fde68a 50%, #f59e0b 100%)',
-    'linear-gradient(135deg, #dbeafe 0%, #93c5fd 50%, #3b82f6 100%)',
-    'linear-gradient(135deg, #dcfce7 0%, #86efac 50%, #22c55e 100%)',
-    'linear-gradient(135deg, #fce7f3 0%, #f9a8d4 50%, #ec4899 100%)',
-    'linear-gradient(135deg, #e0e7ff 0%, #a5b4fc 50%, #6366f1 100%)',
-    'linear-gradient(135deg, #f1f5f9 0%, #cbd5e1 50%, #64748b 100%)',
-    'linear-gradient(135deg, #fef2f2 0%, #fca5a5 50%, #ef4444 100%)',
-    'linear-gradient(135deg, #ecfdf5 0%, #6ee7b7 50%, #10b981 100%)',
-  ];
 
   return (
-    <div className="relative">
-      {/* Cover */}
-      {cover ? (
-        <div
-          className="relative h-48 -mx-12 mb-0 group/cover"
-          style={{ background: cover }}
-        >
-          <div className="absolute bottom-3 right-3 flex gap-2 opacity-0 group-hover/cover:opacity-100 transition-opacity">
-            <button
-              onClick={() => updateBlock(pageId, { properties: { ...props, cover: null } })}
-              className="px-2.5 py-1.5 text-xs bg-white/80 dark:bg-stone-800/80 hover:bg-white dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 rounded-md"
-            >
-              Remove
-            </button>
-            <button
-              onClick={() => setCoverPickerOpen(true)}
-              className="px-2.5 py-1.5 text-xs bg-white/80 dark:bg-stone-800/80 hover:bg-white dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 rounded-md"
-            >
-              Change cover
-            </button>
-          </div>
+    <div className="mt-8">
+      <div className="flex items-center gap-2 mb-4">
+        <Database className="w-5 h-5 text-stone-500" />
+        <span className="text-sm font-medium text-stone-600">Database</span>
+      </div>
+
+      <div className="overflow-x-auto rounded-lg border border-stone-200">
+        <table className="w-full">
+          <thead>
+            <tr className="bg-stone-50 border-b border-stone-200">
+              {page.columns.map((col) => (
+                <th
+                  key={col.id}
+                  className="px-4 py-3 text-left text-xs font-semibold text-stone-600 uppercase tracking-wider"
+                >
+                  <div className="flex items-center justify-between group">
+                    <span>{col.name}</span>
+                    <button
+                      onClick={() => deleteColumn(page.id, col.id)}
+                      className="opacity-0 group-hover:opacity-100 p-1 hover:bg-stone-200 rounded transition-all"
+                    >
+                      <Trash2 className="w-3 h-3 text-stone-400" />
+                    </button>
+                  </div>
+                </th>
+              ))}
+              <th className="px-2 py-3 w-10">
+                <button
+                  onClick={() => setShowColumnPicker(!showColumnPicker)}
+                  className="p-1 hover:bg-stone-200 rounded transition-colors"
+                >
+                  <Plus className="w-4 h-4 text-stone-500" />
+                </button>
+                {showColumnPicker && (
+                  <div className="absolute right-0 mt-1 p-3 bg-white rounded-lg shadow-lg border border-stone-200 z-10 w-64">
+                    <input
+                      type="text"
+                      value={newColumnName}
+                      onChange={(e) => setNewColumnName(e.target.value)}
+                      placeholder="Column name..."
+                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-2"
+                    />
+                    <select
+                      value={newColumnType}
+                      onChange={(e) => setNewColumnType(e.target.value as ColumnType)}
+                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-2"
+                    >
+                      <option value="text">Text</option>
+                      <option value="number">Number</option>
+                      <option value="select">Select</option>
+                      <option value="date">Date</option>
+                      <option value="checkbox">Checkbox</option>
+                    </select>
+                    <button
+                      onClick={handleAddColumn}
+                      className="w-full px-3 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors"
+                    >
+                      Add Column
+                    </button>
+                  </div>
+                )}
+              </th>
+              <th className="w-10"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.rows.map((row, rowIndex) => (
+              <tr
+                key={row.id}
+                className={`border-b border-stone-100 hover:bg-stone-50 transition-colors ${
+                  rowIndex % 2 === 0 ? 'bg-white' : 'bg-stone-25'
+                }`}
+              >
+                {page.columns.map((col) => (
+                  <td key={col.id} className="px-4 py-3">
+                    {col.type === 'checkbox' ? (
+                      <input
+                        type="checkbox"
+                        checked={row[col.id] as boolean}
+                        onChange={(e) => updateCell(page.id, row.id, col.id, e.target.checked)}
+                        className="w-4 h-4 rounded border-stone-300 text-blue-600 focus:ring-blue-500"
+                      />
+                    ) : col.type === 'date' ? (
+                      <input
+                        type="date"
+                        value={(row[col.id] as string) || ''}
+                        onChange={(e) => updateCell(page.id, row.id, col.id, e.target.value)}
+                        className="w-full px-2 py-1 text-sm border-none bg-transparent focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded"
+                      />
+                    ) : col.type === 'number' ? (
+                      <input
+                        type="number"
+                        value={(row[col.id] as number) || ''}
+                        onChange={(e) => updateCell(page.id, row.id, col.id, parseFloat(e.target.value) || 0)}
+                        className="w-full px-2 py-1 text-sm border-none bg-transparent focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={(row[col.id] as string) || ''}
+                        onChange={(e) => updateCell(page.id, row.id, col.id, e.target.value)}
+                        className="w-full px-2 py-1 text-sm border-none bg-transparent focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded"
+                      />
+                    )}
+                  </td>
+                ))}
+                <td></td>
+                <td>
+                  <button
+                    onClick={() => deleteRow(page.id, row.id)}
+                    className="p-1 hover:bg-red-100 rounded transition-colors group"
+                  >
+                    <Trash2 className="w-3 h-3 text-stone-400 group-hover:text-red-500" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+            <tr className="hover:bg-stone-50 transition-colors">
+              <td colSpan={page.columns.length + 2} className="px-4 py-2">
+                <button
+                  onClick={() => addRow(page.id)}
+                  className="flex items-center gap-1 text-sm text-stone-500 hover:text-stone-700 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>New row</span>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// Main Viewport Component
+function MainViewport() {
+  const { state, updatePage } = useWorkspace();
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+
+  const activeWorkspace = state.workspaces.find((ws) => ws.id === state.activeWorkspaceId);
+  const activePage = activeWorkspace?.pages.find((p) => p.id === state.activePageId);
+
+  const emojis = ['📄', '📋', '📊', '📈', '📉', '🗂️', '📁', '🗃️', '📚', '📝', '📌', '📎', '🎯', '💡', '🔖', '📑', '🎨', '🛠️', '⚙️', '🚀'];
+
+  if (!activePage) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-white">
+        <div className="text-center">
+          <FileText className="w-16 h-16 text-stone-300 mx-auto mb-4" />
+          <h2 className="text-xl font-medium text-stone-400">No page selected</h2>
+          <p className="text-stone-400 mt-2">Select a page from the sidebar or create a new one</p>
         </div>
-      ) : null}
+      </div>
+    );
+  }
 
-      {/* Icon + Title + Description */}
-      <div className={`${cover ? 'pt-6' : 'pt-12'} mb-6 group/header`}>
-        {/* Icon */}
-        {icon ? (
-          <div className="relative inline-block mb-3 group/icon">
-            <button
-              onClick={() => setIconPickerOpen(true)}
-              className="text-[64px] leading-none hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl p-1 -m-1 transition-colors"
-            >
-              {icon}
-            </button>
-            <button
-              onClick={() => updateBlock(pageId, { properties: { ...props, icon: undefined } })}
-              className="absolute -top-1 -right-1 w-5 h-5 bg-stone-200 dark:bg-stone-700 hover:bg-stone-300 dark:hover:bg-stone-600 rounded-full flex items-center justify-center opacity-0 group-hover/icon:opacity-100 transition-opacity"
-            >
-              <X className="w-3 h-3 text-stone-600 dark:text-stone-300" />
-            </button>
-          </div>
-        ) : null}
-
-        {/* Add icon / cover / description buttons — show on header hover when missing */}
-        <div className="flex items-center gap-1 mb-3 -ml-1 opacity-0 group-hover/header:opacity-100 transition-opacity">
-          {!icon && (
-            <button
-              onClick={() => setIconPickerOpen(true)}
-              className="flex items-center gap-1.5 px-2 py-1 text-xs text-stone-400 dark:text-stone-500 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-md transition-colors"
-            >
-              <Smile className="w-3.5 h-3.5" />
-              Add icon
-            </button>
-          )}
-          {!cover && (
-            <button
-              onClick={() => setCoverPickerOpen(true)}
-              className="flex items-center gap-1.5 px-2 py-1 text-xs text-stone-400 dark:text-stone-500 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-md transition-colors"
-            >
-              <ImagePlus className="w-3.5 h-3.5" />
-              Add cover
-            </button>
-          )}
-          {!description && (
-            <button
-              onClick={() => setDescEditing(true)}
-              className="flex items-center gap-1.5 px-2 py-1 text-xs text-stone-400 dark:text-stone-500 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-md transition-colors"
-            >
-              <Type className="w-3.5 h-3.5" />
-              Add description
-            </button>
+  return (
+    <div className="flex-1 bg-white overflow-y-auto">
+      <div className="max-w-4xl mx-auto px-12 py-16">
+        {/* Page Icon */}
+        <div className="relative inline-block mb-4">
+          <button
+            onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+            className="text-6xl hover:bg-stone-100 rounded-lg p-2 transition-colors"
+          >
+            {activePage.icon}
+          </button>
+          {showEmojiPicker && (
+            <div className="absolute top-full left-0 mt-2 p-3 bg-white rounded-lg shadow-lg border border-stone-200 z-10 grid grid-cols-5 gap-1">
+              {emojis.map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={() => {
+                    updatePage(activePage.id, { icon: emoji });
+                    setShowEmojiPicker(false);
+                  }}
+                  className="text-2xl p-2 hover:bg-stone-100 rounded transition-colors"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
         {/* Title */}
-        <input
-          type="text"
-          value={page.content}
-          onChange={(e) => updateBlock(pageId, { content: e.target.value })}
-          placeholder="Untitled"
-          className="text-4xl font-bold text-stone-900 dark:text-stone-100 w-full bg-transparent border-none focus:outline-none placeholder-stone-300 dark:placeholder-stone-600 mb-1"
-        />
+        <div className="mb-4">
+          {editingTitle ? (
+            <input
+              type="text"
+              value={activePage.title}
+              onChange={(e) => updatePage(activePage.id, { title: e.target.value })}
+              onBlur={() => setEditingTitle(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') setEditingTitle(false);
+              }}
+              autoFocus
+              placeholder="Untitled"
+              className="text-4xl font-bold text-stone-900 w-full bg-transparent border-none focus:outline-none placeholder-stone-300"
+            />
+          ) : (
+            <h1
+              onClick={() => setEditingTitle(true)}
+              className="text-4xl font-bold text-stone-900 cursor-text hover:bg-stone-50 rounded px-1 -mx-1 py-0.5"
+            >
+              {activePage.title || 'Untitled'}
+            </h1>
+          )}
+        </div>
 
         {/* Description */}
-        {descEditing || description ? (
-          <textarea
-            value={descValue ?? description ?? ''}
-            onChange={(e) => setDescValue(e.target.value)}
-            onBlur={() => {
-              updateBlock(pageId, { properties: { ...props, description: descValue?.trim() || undefined } });
-              setDescEditing(false);
-              setDescValue(null);
-            }}
-            autoFocus={descEditing && !description}
-            placeholder="Add a description..."
-            rows={2}
-            className="w-full text-sm text-stone-500 dark:text-stone-400 bg-transparent border-none focus:outline-none resize-none placeholder-stone-300 dark:placeholder-stone-600"
-          />
-        ) : null}
-      </div>
-
-      {/* Icon picker modal */}
-      {iconPickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/30 backdrop-blur-sm"
-          onClick={() => setIconPickerOpen(false)}
-        >
-          <div className="w-80 bg-white dark:bg-stone-800 rounded-2xl shadow-2xl border border-stone-200 dark:border-stone-700 p-4" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold text-stone-700 dark:text-stone-200 mb-3">Choose an icon</h3>
-            <div className="grid grid-cols-8 gap-1">
-              {ICON_OPTIONS.map((ic) => (
-                <button
-                  key={ic}
-                  onClick={() => {
-                    updateBlock(pageId, { properties: { ...props, icon: ic } });
-                    setIconPickerOpen(false);
-                  }}
-                  className="w-8 h-8 flex items-center justify-center text-xl hover:bg-stone-100 dark:hover:bg-stone-700 rounded-lg transition-colors"
-                >
-                  {ic}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Cover picker modal */}
-      {coverPickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/30 backdrop-blur-sm"
-          onClick={() => setCoverPickerOpen(false)}
-        >
-          <div className="w-[420px] bg-white dark:bg-stone-800 rounded-2xl shadow-2xl border border-stone-200 dark:border-stone-700 p-4" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold text-stone-700 dark:text-stone-200 mb-3">Choose a cover</h3>
-            <div className="grid grid-cols-2 gap-2">
-              {COVER_GRADIENTS.map((grad, i) => (
-                <button
-                  key={i}
-                  onClick={() => {
-                    updateBlock(pageId, { properties: { ...props, cover: grad } });
-                    setCoverPickerOpen(false);
-                  }}
-                  className="h-20 rounded-lg hover:ring-2 hover:ring-stone-400 transition-all"
-                  style={{ background: grad }}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-
-      {/* Block List */}
-      <div className="space-y-0.5">
-        {childBlocks.map((block) => {
-          const isDragged = draggedBlockId === block.id;
-          const isDragOver = dragOverBlockId === block.id;
-          return (
-            <div
-              key={block.id}
-              draggable
-              onDragStart={(e) => handleDragStart(e, block.id)}
-              onDragEnd={handleDragEnd}
-              onDragOver={(e) => handleDragOver(e, block.id)}
-              onDrop={(e) => handleDrop(e, block.id)}
-              onDragLeave={() => {
-                if (dragOverBlockId === block.id) {
-                  setDragOverBlockId(null);
-                  setDragPosition(null);
-                }
-              }}
-              className={`group relative flex items-start gap-1 -ml-8 pl-8 transition-opacity ${
-                isDragged ? 'opacity-30' : ''
-              } ${
-                isDragOver && dragPosition === 'before'
-                  ? 'border-t-2 border-blue-400'
-                  : isDragOver && dragPosition === 'after'
-                    ? 'border-b-2 border-blue-400'
-                    : ''
+        <div className="mb-8">
+          {editingDescription ? (
+            <textarea
+              value={activePage.description}
+              onChange={(e) => updatePage(activePage.id, { description: e.target.value })}
+              onBlur={() => setEditingDescription(false)}
+              placeholder="Add a description..."
+              rows={2}
+              autoFocus
+              className="text-lg text-stone-600 w-full bg-transparent border-none focus:outline-none placeholder-stone-400 resize-none"
+            />
+          ) : (
+            <p
+              onClick={() => setEditingDescription(true)}
+              className={`text-lg cursor-text hover:bg-stone-50 rounded px-1 -mx-1 py-0.5 ${
+                activePage.description ? 'text-stone-600' : 'text-stone-400 italic'
               }`}
             >
-              {/* Block Handle */}
-              <div className="absolute left-0 top-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button
-                  className="p-1 rounded hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-400 dark:text-stone-500 cursor-grab active:cursor-grabbing"
-                >
-                  <GripVertical className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={async () => {
-                    await createBlock(pageId, 'paragraph', block.id);
-                  }}
-                  className="p-1 rounded hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-400 dark:text-stone-500"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
-
-              <BlockComponent
-                block={block}
-                isFocused={focusedBlockId === block.id}
-                onFocus={() => setFocusedBlockId(block.id)}
-                onSlashTrigger={(position) =>
-                  setSlashMenuState({ show: true, position, blockId: block.id })
-                }
-              />
-            </div>
-          );
-        })}
-
-        {/* Add Block Button */}
-        <button
-          onClick={handleAddBlock}
-          className="w-full text-left px-0 py-2 text-stone-400 dark:text-stone-500 hover:text-stone-600 dark:hover:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-lg transition-colors flex items-center gap-2 ml-[-32px] pl-8"
-        >
-          <Plus className="w-4 h-4" />
-          <span className="text-sm">Add a block</span>
-        </button>
-      </div>
-
-      {/* Slash Menu */}
-      {slashMenuState?.show && (
-        <SlashMenu
-          position={slashMenuState.position}
-          onSelect={handleSlashSelect}
-          onClose={() => setSlashMenuState(null)}
-        />
-      )}
-    </div>
-  );
-}
-
-interface BlockComponentProps {
-  block: Block;
-  isFocused: boolean;
-  onFocus: () => void;
-  onSlashTrigger: (position: { top: number; left: number }) => void;
-}
-
-function BlockComponent({ block, onFocus, onSlashTrigger }: BlockComponentProps) {
-  const { updateBlock, deleteBlock } = useApp();
-  const contentRef = useRef<HTMLDivElement>(null);
-
-  const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
-    const content = e.currentTarget.textContent || '';
-
-    // Check for slash command
-    if (content === '/') {
-      const rect = e.currentTarget.getBoundingClientRect();
-      onSlashTrigger({
-        top: rect.bottom + window.scrollY,
-        left: rect.left + window.scrollX,
-      });
-    }
-
-    // Check for markdown shortcuts
-    if (content.startsWith('# ')) {
-      updateBlock(block.id, { type: 'heading1', content: content.slice(2) });
-    } else if (content.startsWith('## ')) {
-      updateBlock(block.id, { type: 'heading2', content: content.slice(3) });
-    } else if (content.startsWith('### ')) {
-      updateBlock(block.id, { type: 'heading3', content: content.slice(4) });
-    } else if (content.startsWith('- ') || content.startsWith('* ')) {
-      updateBlock(block.id, { type: 'bulletList', content: content.slice(2) });
-    } else if (content.startsWith('[] ') || content.startsWith('[ ] ')) {
-      updateBlock(block.id, { type: 'todo', content: content.slice(content.startsWith('[] ') ? 3 : 4), properties: { checked: false } });
-    } else if (content.startsWith('[x] ')) {
-      updateBlock(block.id, { type: 'todo', content: content.slice(4), properties: { checked: true } });
-    } else if (content.startsWith('> ')) {
-      updateBlock(block.id, { type: 'quote', content: content.slice(2) });
-    } else if (content === '---') {
-      updateBlock(block.id, { type: 'divider', content: '' });
-    } else {
-      updateBlock(block.id, { content });
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Backspace' && !block.content) {
-      e.preventDefault();
-      deleteBlock(block.id);
-    }
-  };
-
-  const props = block.properties || {};
-
-  const renderBlock = () => {
-    switch (block.type) {
-      case 'heading1':
-        return (
-          <div
-            ref={contentRef}
-            contentEditable
-            suppressContentEditableWarning
-            onInput={handleInput}
-            onKeyDown={handleKeyDown}
-            onFocus={onFocus}
-            className="text-3xl font-bold text-stone-900 dark:text-stone-100 outline-none py-1 empty:before:content-['Heading_1'] empty:before:text-stone-300 dark:empty:before:text-stone-600"
-          >
-            {block.content}
-          </div>
-        );
-
-      case 'heading2':
-        return (
-          <div
-            ref={contentRef}
-            contentEditable
-            suppressContentEditableWarning
-            onInput={handleInput}
-            onKeyDown={handleKeyDown}
-            onFocus={onFocus}
-            className="text-2xl font-bold text-stone-900 dark:text-stone-100 outline-none py-1 empty:before:content-['Heading_2'] empty:before:text-stone-300 dark:empty:before:text-stone-600"
-          >
-            {block.content}
-          </div>
-        );
-
-      case 'heading3':
-        return (
-          <div
-            ref={contentRef}
-            contentEditable
-            suppressContentEditableWarning
-            onInput={handleInput}
-            onKeyDown={handleKeyDown}
-            onFocus={onFocus}
-            className="text-xl font-bold text-stone-900 dark:text-stone-100 outline-none py-1 empty:before:content-['Heading_3'] empty:before:text-stone-300 dark:empty:before:text-stone-600"
-          >
-            {block.content}
-          </div>
-        );
-
-      case 'bulletList':
-        return (
-          <div className="flex gap-2">
-            <span className="text-stone-400 dark:text-stone-500 mt-0.5">•</span>
-            <div
-              ref={contentRef}
-              contentEditable
-              suppressContentEditableWarning
-              onInput={handleInput}
-              onKeyDown={handleKeyDown}
-              onFocus={onFocus}
-              className="flex-1 outline-none text-stone-700 dark:text-stone-200 empty:before:content-['List_item'] empty:before:text-stone-300 dark:empty:before:text-stone-600"
-            >
-              {block.content}
-            </div>
-          </div>
-        );
-
-      case 'numberedList':
-        return (
-          <div className="flex gap-2">
-            <span className="text-stone-400 dark:text-stone-500 mt-0.5 min-w-[20px]">1.</span>
-            <div
-              ref={contentRef}
-              contentEditable
-              suppressContentEditableWarning
-              onInput={handleInput}
-              onKeyDown={handleKeyDown}
-              onFocus={onFocus}
-              className="flex-1 outline-none text-stone-700 dark:text-stone-200 empty:before:content-['List_item'] empty:before:text-stone-300 dark:empty:before:text-stone-600"
-            >
-              {block.content}
-            </div>
-          </div>
-        );
-
-      case 'todo':
-        return (
-          <div className="flex gap-2.5 items-start">
-            <button
-              onClick={() =>
-                updateBlock(block.id, {
-                  properties: { ...props, checked: !props.checked },
-                })
-              }
-              className={`w-4 h-4 mt-1 rounded border-2 flex items-center justify-center transition-all ${
-                props.checked
-                  ? 'bg-blue-600 border-blue-600'
-                  : 'border-stone-300 dark:border-stone-600 hover:border-blue-400'
-              }`}
-            >
-              {(props.checked as boolean) && (
-                <svg className="w-3 h-3 text-white" viewBox="0 0 12 12" fill="none">
-                  <path d="M2 6l3 3 5-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              )}
-            </button>
-            <div
-              ref={contentRef}
-              contentEditable
-              suppressContentEditableWarning
-              onInput={handleInput}
-              onKeyDown={handleKeyDown}
-              onFocus={onFocus}
-              className={`flex-1 outline-none ${props.checked ? 'text-stone-400 dark:text-stone-500 line-through' : 'text-stone-700 dark:text-stone-200'} empty:before:content-['To-do'] empty:before:text-stone-300 dark:empty:before:text-stone-600`}
-            >
-              {block.content}
-            </div>
-          </div>
-        );
-
-      case 'quote':
-        return (
-          <div className="border-l-4 border-stone-300 dark:border-stone-600 pl-4">
-            <div
-              ref={contentRef}
-              contentEditable
-              suppressContentEditableWarning
-              onInput={handleInput}
-              onKeyDown={handleKeyDown}
-              onFocus={onFocus}
-              className="outline-none text-stone-600 dark:text-stone-300 italic text-lg empty:before:content-['Quote'] empty:before:text-stone-300 dark:empty:before:text-stone-600"
-            >
-              {block.content}
-            </div>
-          </div>
-        );
-
-      case 'code':
-        return (
-          <div className="bg-stone-900 dark:bg-black text-stone-100 p-4 rounded-lg font-mono text-sm overflow-x-auto">
-            <div
-              ref={contentRef}
-              contentEditable
-              suppressContentEditableWarning
-              onInput={handleInput}
-              onKeyDown={handleKeyDown}
-              onFocus={onFocus}
-              className="outline-none min-h-[24px] empty:before:content-['Code'] empty:before:text-stone-500"
-            >
-              {block.content}
-            </div>
-          </div>
-        );
-
-      case 'divider':
-        return <hr className="border-stone-200 dark:border-stone-700 my-4" />;
-
-      case 'image':
-        return (
-          <div className="relative">
-            {block.content ? (
-              <img src={block.content} alt="" className="max-w-full rounded-lg" />
-            ) : (
-              <div className="border-2 border-dashed border-stone-300 dark:border-stone-600 rounded-lg p-8 text-center">
-                <button className="text-stone-500 dark:text-stone-400 hover:text-stone-700 dark:hover:text-stone-200">
-                  Click to add image
-                </button>
-              </div>
-            )}
-          </div>
-        );
-
-      case 'database':
-        return (
-          <DatabaseBlock
-            databaseId={(block as DatabaseBlock).properties?.database_id ?? null}
-            onDatabaseCreated={(id) =>
-              updateBlock(block.id, {
-                properties: { ...block.properties, database_id: id },
-              })
-            }
-          />
-        );
-
-      default:
-        return (
-          <div
-            ref={contentRef}
-            contentEditable
-            suppressContentEditableWarning
-            onInput={handleInput}
-            onKeyDown={handleKeyDown}
-            onFocus={onFocus}
-            className="outline-none text-stone-700 dark:text-stone-200 min-h-[24px] empty:before:content-['Type_\'/\'_for_commands...'] empty:before:text-stone-400 dark:empty:before:text-stone-600"
-          >
-            {block.content}
-          </div>
-        );
-    }
-  };
-
-  return (
-    <div className="flex-1 relative group/block">
-      {renderBlock()}
-    </div>
-  );
-}
-
-// ==================== BREADCRUMBS ====================
-
-function Breadcrumbs() {
-  const { blocks, activePageId, setActivePage } = useApp();
-
-  if (!activePageId) return null;
-
-  const path: Block[] = [];
-  let currentId: string | null = activePageId;
-
-  while (currentId) {
-    const block: Block | undefined = blocks[currentId];
-    if (!block) break;
-    path.unshift(block);
-    currentId = block.parent_id;
-  }
-
-  if (path.length <= 1) return null;
-
-  return (
-    <div className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 px-4 py-2 bg-stone-50 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-700">
-      {path.map((block, index) => (
-        <div key={block.id} className="flex items-center gap-1">
-          {index > 0 && <ChevronRight className="w-4 h-4" />}
-          <button
-            onClick={() => setActivePage(block.id)}
-            className="flex items-center gap-1 hover:bg-stone-200 dark:hover:bg-stone-800 px-1.5 py-0.5 rounded transition-colors"
-          >
-            <span>{(block.properties?.icon as string) || '📄'}</span>
-            <span className="truncate max-w-32">{block.content || 'Untitled'}</span>
-          </button>
+              {activePage.description || 'Add a description...'}
+            </p>
+          )}
         </div>
-      ))}
-    </div>
-  );
-}
 
-// ==================== SIDEBAR (old inline components removed — see src/components/sidebar/) ====================
-
-// ==================== MAIN VIEWPORT ====================
-
-function MainViewport() {
-  const { blocks, activePageId, createPage, activeWorkspaceId, workspaces, updateBlock, refetch, loading, setActivePage } = useApp();
-
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-stone-50 dark:bg-stone-900">
-        <Loader2 className="w-8 h-8 text-stone-400 animate-spin" />
-      </div>
-    );
-  }
-
-  const activePage = activePageId ? blocks[activePageId] : null;
-
-  if (!activePage) {
-    return (
-      <Dashboard
-        blocks={blocks}
-        activeWorkspaceId={activeWorkspaceId}
-        workspaces={workspaces}
-        onCreatePage={createPage}
-        onUpdateBlock={updateBlock}
-        onSelectPage={setActivePage}
-        onRefetch={refetch}
-      />
-    );
-  }
-
-  return (
-    <div className="flex-1 bg-white dark:bg-stone-900 overflow-y-auto">
-      <Breadcrumbs />
-      <div className="max-w-4xl mx-auto px-16 py-8">
-        <BlockEditor pageId={activePage.id} />
+        {/* Database Table */}
+        <DatabaseTable page={activePage} />
       </div>
     </div>
   );
 }
 
-// ==================== MAIN APP ====================
-
+// Main App Component
 function App() {
   return (
-    <AppProvider>
-      <AppShell />
-    </AppProvider>
-  );
-}
-
-function AppShell() {
-  const {
-    workspaces,
-    blocks,
-    activeWorkspaceId,
-    activePageId,
-    setActiveWorkspace,
-    setActivePage,
-    createPage,
-    updateBlock,
-    deleteBlock,
-    refetch,
-  } = useApp();
-
-  return (
-    <div className="flex h-screen overflow-hidden bg-stone-50 dark:bg-stone-900">
-      <NewSidebar
-        workspaces={workspaces}
-        blocks={blocks}
-        activeWorkspaceId={activeWorkspaceId}
-        activePageId={activePageId}
-        onSwitchWorkspace={setActiveWorkspace}
-        onSelectPage={setActivePage}
-        onCreatePage={createPage}
-        onUpdateBlock={updateBlock}
-        onDeleteBlock={deleteBlock}
-        onRefetch={refetch}
-      />
-      <MainViewport />
-    </div>
+    <WorkspaceProvider>
+      <div className="flex h-screen overflow-hidden bg-white">
+        <Sidebar />
+        <MainViewport />
+      </div>
+    </WorkspaceProvider>
   );
 }
 
